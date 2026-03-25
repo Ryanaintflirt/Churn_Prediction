@@ -29,10 +29,23 @@ def load_contract_types(path):
         pass
     return ["Postpaid", "Prepaid"]
 
-def predict_churn(model, tenure_months, contract_type, monthly_charges):
+@st.cache_data
+def load_plan_names(path):
+    try:
+        data = pd.read_csv(path)
+        if "plan_name" in data.columns:
+            values = sorted(data["plan_name"].dropna().astype(str).unique().tolist())
+            if values:
+                return values
+    except Exception:
+        pass
+    return ["Eco"]
+
+def predict_churn(model, tenure_months, contract_type, plan_name, monthly_charges):
     input_df = pd.DataFrame([{
         "tenure_months": float(tenure_months),
         "contract_type": str(contract_type),
+        "plan_name": str(plan_name),
         "monthly_charges": float(monthly_charges),
     }])
 
@@ -76,7 +89,7 @@ st.set_page_config(page_title="Telecom Churn Dashboard", page_icon="📉", layou
 # --- MAIN HEADER ---
 st.title("📉 Telecom Customer Churn Dashboard")
 st.markdown(
-    "Predict the likelihood of a customer leaving based on tenure, contract type, and monthly charges."
+    "Predict the likelihood of a customer leaving based on tenure, contract type, plan name, and monthly charges."
 )
 st.divider()
 
@@ -88,6 +101,7 @@ except Exception as exc:
     st.stop()
 
 contract_types = load_contract_types(DATA_PATH)
+plan_names = load_plan_names(DATA_PATH)
 
 # --- SIDEBAR (INPUTS) ---
 with st.sidebar:
@@ -100,14 +114,16 @@ with st.sidebar:
             st.session_state["tenure_months"] = 36
             st.session_state["monthly_charges"] = 30000.0
             st.session_state["contract_type"] = "Postpaid"
+            st.session_state["plan_name"] = "ATS" if "ATS" in plan_names else plan_names[0]
     with preset_col2:
         if st.button("High Risk", use_container_width=True):
             st.session_state["tenure_months"] = 3
             st.session_state["monthly_charges"] = 70000.0
             st.session_state["contract_type"] = "Prepaid"
+            st.session_state["plan_name"] = "Eco" if "Eco" in plan_names else plan_names[0]
     
     with st.form("prediction_form"):
-        # Using a slider for tenure usually feels better for UI
+        # Using a slider for tenure
         tenure_months = st.slider(
             "Tenure (months)",
             min_value=0,
@@ -131,21 +147,30 @@ with st.sidebar:
             else 0,
             help="The current active contract.",
         )
+        default_plan = st.session_state.get("plan_name", plan_names[0] if plan_names else "Eco")
+        if default_plan not in plan_names and plan_names:
+            default_plan = plan_names[0]
+        plan_name = st.selectbox(
+            "Plan Name",
+            options=plan_names,
+            index=plan_names.index(default_plan) if plan_names and default_plan in plan_names else 0,
+            help="The customer's active plan (must match training categories when possible).",
+        )
         
-        # Form submit button keeps the app from reloading on every single tweak until the user is ready
         submit_button = st.form_submit_button(label="Predict Churn Risk", use_container_width=True)
 
 # --- MAIN DASHBOARD AREA ---
 if submit_button:
-    label, prob = predict_churn(churn_model, tenure_months, contract_type, monthly_charges)
+    label, prob = predict_churn(churn_model, tenure_months, contract_type, plan_name, monthly_charges)
 
     st.subheader("Quick Summary")
-    summary_col1, summary_col2, summary_col3 = st.columns(3)
+    summary_col1, summary_col2, summary_col3, summary_col4 = st.columns(4)
     summary_col1.metric("Tenure (months)", f"{tenure_months:.0f}")
     summary_col2.metric("Monthly Charges", f"{monthly_charges:,.0f} MMK")
     summary_col3.metric("Contract Type", contract_type)
+    summary_col4.metric("Plan Name", plan_name)
     
-    # --- Top Row: Prediction Results ---
+    # Prediction Results
     st.subheader("Prediction Results")
     col1, col2 = st.columns([1, 1.5])
     
@@ -184,7 +209,7 @@ if submit_button:
 
     st.divider()
     
-    # --- Bottom Row: Feature Importance ---
+    # --- Bottom Row: Feature Import
     st.subheader("What's Driving This Model?")
     importance_df = get_feature_importance(churn_model)
 
@@ -220,5 +245,4 @@ if submit_button:
         st.plotly_chart(fig_bar, use_container_width=True)
 
 else:
-    # Empty state before the user clicks predict
     st.info("👈 Enter the customer's details in the sidebar and click **'Predict Churn Risk'** to generate an analysis.")
